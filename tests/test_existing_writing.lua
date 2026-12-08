@@ -16,7 +16,7 @@ local now = 1000; os.time = function() return now end
 app = { getDocumentStructure = function() return { currentPage = 1, pages = { page }, xoppFilename = "nota.xopp" } end,
   changeCurrentPageBackground = function(f, c) page.pageTypeFormat = f; page.pageTypeConfig = c or "" end,
   setPageSize = function(w, h) page.pageWidth, page.pageHeight = w, h end,
-  getStrokes = function() return strokes end, openDialog = function() end, registerUi = function() end }
+  getStrokes = function(k) if k == "selection" then return {} end; return strokes end, openDialog = function() end, registerUi = function() end }
 dofile(MAIN); initUi(); run(500)
 -- escrita existente encostada na borda (como no seu arquivo)
 for i = 1, 458 do strokes[i] = { x = {80, 593.3 - 1}, y = {100 + i, 789}, width = 2 } end

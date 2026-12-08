@@ -74,6 +74,8 @@ local CONFIG = {
                             -- the file), so a dotted page template stays normal
   autoGrowPdfPages = false, -- auto-grow every PDF page, not only the ones marked
                             -- with Ctrl+Shift+N
+  xournalppPath    = nil,   -- path of the Xournal++ program for "Export PDF (Cairo)";
+                            -- nil = find it automatically
   pdfExtensionStyle = "blank", -- look of the area added to a PDF page:
                             -- "blank", "lined" or "dotted" (also in the Plugin menu)
   keepZoom         = true,  -- keep the zoom when the width grows
@@ -198,6 +200,14 @@ local STRINGS = {
     menu_ext_blank  = "Infinite Canvas: PDF extension blank",
     menu_ext_lined  = "Infinite Canvas: PDF extension lined",
     menu_ext_dotted = "Infinite Canvas: PDF extension dotted",
+    menu_export = "Infinite Canvas: Export PDF (Cairo)",
+    exp_need_save = "Save the file first (Ctrl+S), then export again.",
+    exp_same_file = "That is the file the document's PDF background comes from (or the .xopp itself). "
+                 .. "Choose another name so it isn't overwritten.",
+    exp_no_exe  = "Could not find the Xournal++ program to export with. Set xournalppPath "
+               .. "at the top of the plugin's main.lua.",
+    exp_failed  = "The export failed.",
+    exp_done    = "PDF exported with the page sizes from Xournal++:\n%s",
   },
   pt = {
     menu_make   = "Canvas infinito: transformar página atual em canvas",
@@ -225,6 +235,14 @@ local STRINGS = {
     menu_ext_blank  = "Canvas infinito: extensão do PDF lisa",
     menu_ext_lined  = "Canvas infinito: extensão do PDF pautada",
     menu_ext_dotted = "Canvas infinito: extensão do PDF pontilhada",
+    menu_export = "Canvas infinito: exportar PDF (Cairo)",
+    exp_need_save = "Salve o arquivo primeiro (Ctrl+S) e exporte de novo.",
+    exp_same_file = "Esse é o arquivo de onde vem o fundo de PDF do documento (ou o próprio .xopp). "
+                 .. "Escolha outro nome para ele não ser sobrescrito.",
+    exp_no_exe  = "Não encontrei o programa do Xournal++ para exportar. Defina xournalppPath "
+               .. "no topo do main.lua do plugin.",
+    exp_failed  = "A exportação falhou.",
+    exp_done    = "PDF exportado com os tamanhos de página do Xournal++:\n%s",
   },
 }
 
@@ -738,8 +756,21 @@ local function newStrokesExtent(justDrew, belowY)
   return e
 end
 
+-- Is something selected? Reading the layer (getStrokes/getTexts "layer")
+-- makes Xournal++ drop the selection, so the automatic checks must wait.
+local function hasSelection()
+  for _, fn in ipairs({ "getStrokes", "getImages", "getTexts" }) do
+    if app[fn] then
+      local ok, res = pcall(app[fn], "selection")
+      if ok and type(res) == "table" and #res > 0 then return true end
+    end
+  end
+  return false
+end
+
 local function autoCheck(reason)
   if state.busy or not CONFIG.autoGrow then return end
+  if hasSelection() then return end -- never steal the user's selection
   state.busy = true
   local ok, err = pcall(function()
     local page = currentPage()
@@ -1072,6 +1103,169 @@ function infiniteCanvas_extBlank() setExtensionStyle("blank") end
 function infiniteCanvas_extLined() setExtensionStyle("lined") end
 function infiniteCanvas_extDotted() setExtensionStyle("dotted") end
 
+----------------------------------------------------------------------
+-- Export PDF (Cairo)
+----------------------------------------------------------------------
+-- For documents with a PDF background, Xournal++ 1.3 exports with QPDF by
+-- default: it keeps each original PDF page at its own size and shrinks the
+-- annotations to fit it, which breaks pages the plugin enlarged. The Cairo
+-- backend uses each page's real size, but it can only be chosen in
+-- File > Export as... or on the command line, and app.export() has no backend
+-- option. So this saves the document and runs
+--   xournalpp <file.xopp> -p <out.pdf> --export-pdf-backend=cairo
+-- in the background (Xournal++ allows a second instance for that).
+
+local IS_WINDOWS = package.config:sub(1, 1) == "\\"
+
+local function fileExists(p)
+  local f = p and io.open(p, "rb")
+  if f then f:close() return true end
+  return false
+end
+
+local function samePath(a, b)
+  if not a or not b or a == "" or b == "" then return false end
+  local function norm(p)
+    p = p:gsub("\\", "/"):gsub("/+", "/")
+    return IS_WINDOWS and p:lower() or p
+  end
+  return norm(a) == norm(b)
+end
+
+local function findXournalpp()
+  if CONFIG.xournalppPath and fileExists(CONFIG.xournalppPath) then return CONFIG.xournalppPath end
+  local candidates = {}
+  if IS_WINDOWS then
+    for _, var in ipairs({ "ProgramFiles", "ProgramW6432", "ProgramFiles(x86)" }) do
+      local base = os.getenv(var)
+      if base then candidates[#candidates + 1] = base .. "\\Xournal++\\bin\\xournalpp.exe" end
+    end
+    local la = os.getenv("LOCALAPPDATA")
+    if la then candidates[#candidates + 1] = la .. "\\Programs\\Xournal++\\bin\\xournalpp.exe" end
+  else
+    candidates = { "/Applications/Xournal++.app/Contents/MacOS/xournalpp", "/usr/bin/xournalpp",
+                   "/usr/local/bin/xournalpp", "/app/bin/xournalpp" }
+  end
+  for _, c in ipairs(candidates) do
+    if fileExists(c) then return c end
+  end
+  if loadGI() and GI.GLib.find_program_in_path then
+    local ok, p = pcall(GI.GLib.find_program_in_path, IS_WINDOWS and "xournalpp.exe" or "xournalpp")
+    if ok and p and p ~= "" then return p end
+  end
+  return nil
+end
+
+local function mainWindowTitle()
+  if not GI.Gtk then return nil end
+  local ok, win = pcall(findMainWindow)
+  if not ok or not win then return nil end
+  local okT, title = pcall(win.get_title, win)
+  return okT and title or nil
+end
+
+-- Runs the export and reports the result. Never blocks the window.
+local function runCairoExport(exe, xopp, out)
+  local dir = xopp:match("^(.*)[/\\]") or "."
+  local argv = { exe, xopp, "-p", out, "--export-pdf-backend=cairo" }
+  log("cairo export: %s", table.concat(argv, " | "))
+  local function finish(ok)
+    if ok and fileExists(out) then notify(T.exp_done:format(out))
+    else notify(T.exp_failed) end
+  end
+
+  if loadGI() and GI.GLib.spawn_async then
+    local GLib = GI.GLib
+    local flags = { "DO_NOT_REAP_CHILD" }
+    local ok, a, b = pcall(GLib.spawn_async, dir, argv, nil, flags)
+    local pid = ok and ((type(a) ~= "boolean" and a) or (a == true and b)) or nil
+    log("spawn_async: ok=%s %s %s", tostring(ok), tostring(a), tostring(b))
+    if pid then
+      local watched = GLib.child_watch_add and pcall(GLib.child_watch_add, GLib.PRIORITY_DEFAULT, pid,
+        function(_, status)
+          if GLib.spawn_close_pid then pcall(GLib.spawn_close_pid, pid) end
+          log("cairo export finished, status %s", tostring(status))
+          finish(status == 0)
+        end)
+      if watched then return end
+      -- no child watch: wait for the file to appear and stop growing
+      local last, stable, waited = -1, 0, 0
+      timeout(300, function()
+        waited = waited + 300
+        local f = io.open(out, "rb")
+        local size = f and f:seek("end") or -1
+        if f then f:close() end
+        if size > 0 and size == last then stable = stable + 1 else stable = 0 end
+        last = size
+        if stable >= 3 then finish(true) return false end
+        if waited > 120000 then finish(false) return false end
+        return true
+      end)
+      return
+    end
+  end
+
+  -- last resort: run it and wait (the window freezes until the export ends)
+  local q = function(s) return '"' .. s .. '"' end
+  local cmd
+  if IS_WINDOWS then
+    cmd = 'cd /d ' .. q(dir) .. ' && start "" /wait /b ' .. q(exe) .. ' ' .. q(xopp) .. ' -p ' .. q(out)
+          .. ' --export-pdf-backend=cairo'
+    cmd = q(cmd) -- cmd.exe /c strips the outer quotes
+  else
+    cmd = 'cd ' .. q(dir) .. ' && ' .. q(exe) .. ' ' .. q(xopp) .. ' -p ' .. q(out) .. ' --export-pdf-backend=cairo'
+  end
+  local r = os.execute(cmd)
+  finish(r == true or r == 0)
+end
+
+-- Waits for a save started with activateAction("save") to finish (the window
+-- title loses its "*"), then exports.
+local function exportWhenSaved(exe, xopp, out)
+  local title = mainWindowTitle()
+  if not title or not title:find("^%*") or not GI.GLib then
+    runCairoExport(exe, xopp, out)
+    return
+  end
+  pcall(app.activateAction, "save")
+  local waited = 0
+  timeout(150, function()
+    waited = waited + 150
+    local t = mainWindowTitle()
+    if t and not t:find("^%*") then runCairoExport(exe, xopp, out) return false end
+    if waited > 30000 then notify(T.exp_need_save) return false end
+    return true
+  end)
+end
+
+function infiniteCanvas_exportCairoTo(path)
+  if not path or path == "" then return end -- cancelled
+  if not path:lower():find("%.pdf$") then path = path .. ".pdf" end
+  local doc = app.getDocumentStructure()
+  local xopp = doc.xoppFilename or ""
+  if samePath(path, doc.pdfBackgroundFilename) or samePath(path, xopp) then
+    notify(T.exp_same_file)
+    return
+  end
+  local exe = findXournalpp()
+  if not exe then notify(T.exp_no_exe) return end
+  exportWhenSaved(exe, xopp, path)
+end
+
+function infiniteCanvas_exportCairo()
+  local doc = app.getDocumentStructure()
+  local xopp = doc.xoppFilename or ""
+  if xopp == "" or not xopp:lower():find("%.xopp$") then notify(T.exp_need_save) return end
+  local base = xopp:gsub("%.[xX][oO][pP][pP]$", "")
+  local suggestion = base .. ".pdf"
+  if samePath(suggestion, doc.pdfBackgroundFilename) then suggestion = base .. "_export.pdf" end
+  if app.fileDialogSave then
+    app.fileDialogSave("infiniteCanvas_exportCairoTo", suggestion)
+  else
+    infiniteCanvas_exportCairoTo(suggestion)
+  end
+end
+
 function infiniteCanvas_toggleAuto()
   CONFIG.autoGrow = not CONFIG.autoGrow
   if CONFIG.autoGrow then
@@ -1111,6 +1305,8 @@ function initUi()
                    accelerator = "<Control><Shift>j" })
   app.registerUi({ menu = T.menu_toggle, callback = "infiniteCanvas_toggleAuto",
                    accelerator = "<Control><Shift>u" })
+  app.registerUi({ menu = T.menu_export, callback = "infiniteCanvas_exportCairo",
+                   accelerator = "<Control><Shift>k" })
   app.registerUi({ menu = T.menu_ext_blank, callback = "infiniteCanvas_extBlank" })
   app.registerUi({ menu = T.menu_ext_lined, callback = "infiniteCanvas_extLined" })
   app.registerUi({ menu = T.menu_ext_dotted, callback = "infiniteCanvas_extDotted" })

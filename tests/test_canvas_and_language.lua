@@ -32,7 +32,7 @@ local function fresh(langNames, opts)
     getDocumentStructure = function() return { currentPage = 1, pages = { page } } end,
     changeCurrentPageBackground = function(bg, cfg) page.pageTypeFormat = bg; page.pageTypeConfig = cfg or "" end,
     setPageSize = function(w, h) page.pageWidth, page.pageHeight = w, h end,
-    getStrokes = function() return strokes end,
+    getStrokes = function(k) if k == "selection" then return {} end; return strokes end,
     openDialog = function(m) dialogs[#dialogs+1] = m end,
     registerUi = function(o) menus[#menus+1] = o.menu; assert(not (o.accelerator or ""):find("Alt")) end,
   }

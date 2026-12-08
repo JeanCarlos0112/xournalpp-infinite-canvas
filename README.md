@@ -40,6 +40,7 @@ For PDF annotation with adjustable margins, see also [IncreaseAndDecreasePageDim
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>M</kbd> | Expand to the right now ("more width") |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>J</kbd> | Fit the page to its content (handy before exporting) |
 | <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>U</kbd> | Toggle auto-grow |
+| <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd> | Export PDF with the Cairo backend (keeps enlarged PDF pages at their real size; see below) |
 
 All actions are also in the **Plugin** menu, which also has *PDF extension blank / lined / dotted*. Toolbar buttons are available in the toolbar customization dialog as `INFINITE_CANVAS_MAKE`, `INFINITE_CANVAS_DOWN` and `INFINITE_CANVAS_RIGHT`.
 
@@ -63,6 +64,13 @@ Marking a page that has a PDF background never touches the PDF. Whatever is adde
 - The mark, the style and the PDF's original size are kept in that layer, so they survive saving and reopening. The layer is exported with the page, so exported PDFs show the extension too.
 
 Don't write on the "PDF extension" layer itself; the plugin redraws it whenever the page size or style changes.
+
+#### Exporting enlarged PDF pages
+
+For documents with a PDF background, Xournal++ 1.3 exports with the **QPDF** backend by default. It keeps every page of the original PDF at its original size and **shrinks your annotations to fit it**. On a page the plugin enlarged, the writing ends up smaller and on top of the PDF text. The **Cairo** backend exports each page at the size it has in Xournal++. To use it:
+
+- **Plugin → Infinite Canvas: Export PDF (Cairo)** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd>). It asks where to save the PDF, saves the `.xopp` if it has unsaved changes, and exports in the background by running `xournalpp file.xopp -p out.pdf --export-pdf-backend=cairo`. It never overwrites the document's background PDF or the `.xopp`, and it asks you to save a document that was never saved. If Xournal++ is not installed in the default place, set `xournalppPath`.
+- Or Xournal++'s own **File → Export as...** (<kbd>Ctrl</kbd>+<kbd>E</kbd>, not *Export as PDF*). After choosing the file name, set **Backend** to **Cairo**. There is no setting to make Cairo the default.
 
 ### Fit page to content
 
@@ -94,6 +102,7 @@ Edit the `CONFIG` table at the top of `InfiniteCanvas/main.lua`:
 | `keepZoom` | `true` | Keep the zoom when the width grows (switches *Zoom → Fit* off) |
 | `autoGrowPdfPages` | `false` | Auto-grow every PDF page, not only the ones you marked |
 | `pdfExtensionStyle` | `"blank"` | Look of the area added to PDF pages: `"blank"`, `"lined"` or `"dotted"` |
+| `xournalppPath` | `nil` | Path of the Xournal++ program used by *Export PDF (Cairo)*; `nil` finds it automatically |
 | `language` | `"auto"` | `"auto"`, `"en"` or `"pt"` |
 | `debugLog` | `false` | Write `debug.log` next to the plugin |
 
@@ -102,7 +111,8 @@ Edit the `CONFIG` table at the top of `InfiniteCanvas/main.lua`:
 - **Grows only to the right and downwards.** The Lua API can't move existing strokes, so growing up or left would mean shifting all your content.
 - **Each growth is an undo step.** <kbd>Ctrl</kbd>+<kbd>Z</kbd> first undoes the growth, then the stroke.
 - **A page can have only one background**, so on PDF pages the extension is drawn as strokes on its own layer instead of being a real background. Each redraw (growth, fit, style change) adds undo steps, and a large dotted extension holds many small dot strokes.
-- **Auto-grow checks the current layer**, which is the one you are writing on.
+- **Auto-grow checks the current layer**, which is the one you are writing on. It pauses while something is selected, because reading the layer would make Xournal++ drop the selection.
+- **Xournal++'s default PDF export shrinks enlarged PDF pages.** Use *Export PDF (Cairo)* instead (see [Exporting enlarged PDF pages](#exporting-enlarged-pdf-pages)).
 - **"Already written" is remembered per session.** After reopening a file, the first stroke on a marked paper page is treated as new, so if it touches the edge the page may grow one step.
 - Tested on **Windows 11 + Xournal++ 1.3.4**. Linux and macOS should work wherever LuaGObject (bundled with Xournal++ 1.3) or `lgi` is available. Reports are welcome!
 
@@ -120,7 +130,8 @@ A few notes for plugin authors, learned along the way:
 
 - Shortcuts use <kbd>Ctrl</kbd>+<kbd>Shift</kbd> on purpose. On Windows <kbd>Ctrl</kbd>+<kbd>Alt</kbd> acts as AltGr, and on layouts like Brazilian ABNT2 <kbd>AltGr</kbd>+<kbd>C</kbd>/<kbd>E</kbd> type characters, so <kbd>Ctrl</kbd>+<kbd>Alt</kbd>+<kbd>C</kbd> accelerators never fire.
 - On Windows the plugin's working directory is `C:\Windows\System32`, so files must be opened with absolute paths (the plugin folder can be found via `debug.getinfo`).
-- In 1.3.x, `app.getStrokes` accepts only `"selection"` and `"layer"`.
+- In 1.3.x, `app.getStrokes` accepts only `"selection"` and `"layer"`. Calling `getStrokes`/`getTexts` with `"layer"` while something is selected makes Xournal++ clear the selection, so check `"selection"` first.
+- `app.export()` has no backend option; for PDF backgrounds it always uses the default (QPDF) backend.
 - Ruled/lined paper in 1.3 draws its lines at `80 + i × spacing` (spacing 24 pt, config key `r1`) and leaves the last 60 pt as a footer without lines.
 
 ## License
@@ -141,6 +152,7 @@ Plugin para o Xournal++ que faz as páginas **crescerem conforme você escreve**
 - Na página pautada marcada, ela só cresce para baixo quando você começa a escrever na margem de baixo, abaixo da última linha (10 linhas por vez, sempre terminando numa linha inteira com o rodapé). Para a direita, só quando o traço encosta na borda.
 - Numa página com fundo de PDF, o PDF não é alterado: a área nova fica numa camada própria ("Extensão do PDF"), branca por padrão, e pode ser trocada para pautada ou pontilhada no menu Plugin.
 - <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>J</kbd> ajusta a página ao conteúdo, respeitando o tamanho do papel, as linhas e o tamanho do PDF.
+- Para exportar páginas de PDF que foram aumentadas, use **Plugin → Canvas infinito: exportar PDF (Cairo)** (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd>). O "Exportar como PDF" padrão do Xournal++ encolhe as anotações para o tamanho do PDF original.
 - <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> e <kbd>M</kbd> expandem para baixo e para a direita; <kbd>U</kbd> liga ou desliga o crescimento automático (todos com <kbd>Ctrl</kbd>+<kbd>Shift</kbd>).
 
 Só crescem as páginas que você transformou ou marcou com <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>N</kbd>; páginas pontilhadas do seu modelo de página continuam normais.

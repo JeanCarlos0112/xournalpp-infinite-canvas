@@ -19,7 +19,7 @@ local function nlayers() return #page.layers end
 app = { getDocumentStructure = function() return { currentPage = 1, pages = { page }, xoppFilename = "t.xopp" } end,
   changeCurrentPageBackground = function() error("o fundo PDF nao pode ser trocado") end,
   setPageSize = function(w, h) page.pageWidth, page.pageHeight = w, h end,
-  getStrokes = function() return cur().strokes end, getImages = function() return {} end, getTexts = function() return {} end,
+  getStrokes = function(k) if k == "selection" then return {} end; return cur().strokes end, getImages = function() return {} end, getTexts = function() return {} end,
   openDialog = function(m) dialogs[#dialogs + 1] = m end, registerUi = function() end,
   setCurrentLayer = function(i) assert(i >= 1 and i <= nlayers(), "layer " .. i); page.currentLayer = i end,
   setCurrentLayerName = function(n) cur().name = n end,

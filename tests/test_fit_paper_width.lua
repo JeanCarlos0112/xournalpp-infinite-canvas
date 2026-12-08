@@ -8,7 +8,7 @@ local cur = 1
 local strokes, texts = {}, {}
 app = { getDocumentStructure = function() return { currentPage = cur, pages = pages, xoppFilename = "/x/teste.xopp" } end,
   setPageSize = function(w, h) pages[cur].pageWidth, pages[cur].pageHeight = w, h end,
-  getStrokes = function() return strokes end, getTexts = function() return texts end,
+  getStrokes = function(k) if k == "selection" then return {} end; return strokes end, getTexts = function(k) if k == "selection" then return {} end; return texts end,
   getFolder = function() return cfgDir end,
   registerUi = function() end, openDialog = function() end }
 package.preload["LuaGObject"] = function() error("x") end

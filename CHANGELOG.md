@@ -1,5 +1,37 @@
 # Changelog
 
+## 1.2.2 — 2026-12-08
+
+### Added
+
+- **Export PDF (Cairo)**: a Plugin menu item with the shortcut <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>K</kbd>.
+  - Why it's needed: for documents with a PDF background, Xournal++ 1.3's default export (QPDF) keeps each original PDF page at its own size and shrinks the annotations to fit it. A PDF page that was enlarged to 620 × 1436 pt was exported as A4, with the writing scaled to 58.6% and placed over the PDF text.
+  - What it does: the new item asks where to save, saves the `.xopp` if needed (waiting for the save to finish), and runs `xournalpp <file.xopp> -p <out.pdf> --export-pdf-backend=cairo` in the background. The window doesn't freeze, and a message reports where the PDF went or that the export failed.
+  - Safeguards: it refuses to overwrite the document's background PDF or the `.xopp`, and it asks you to save a document that was never saved.
+- New option `xournalppPath`, for when Xournal++ isn't installed in the default place.
+
+### Fixed
+
+- **Handwriting could not be selected on pages that grow.** A selection disappeared right after it was made, so it couldn't be moved or edited.
+  - Cause: Xournal++ clears the selection whenever a plugin reads the layer with `getStrokes`/`getTexts("layer")`. The plugin did that on every pen-up, which includes the end of a selection drag, and in its 3-second safety check.
+  - Fix: the automatic checks now pause while something is selected and resume when you deselect.
+
+### Testing
+
+- New `test_selection.lua`. Its mock reproduces Xournal++ clearing the selection, and the test checks that the selection survives both the pen-up check and the safety check.
+- New `test_export_cairo.lua`, which covers:
+  - the suggested file name, which never collides with the background PDF;
+  - refusing to overwrite the background PDF;
+  - cancelling the dialog;
+  - saving first and waiting for the save to finish;
+  - the command and the folder it runs in;
+  - the messages for success and failure;
+  - documents that were never saved.
+- The mocks in the older tests now answer `"selection"` with an empty list. All 10 test files pass.
+- Manual, on Windows 11 with Xournal++ 1.3.4:
+  - selecting handwriting on a marked lined page;
+  - exporting an enlarged PDF page with the new menu item (620 × 1436 pt page, nothing shrunk).
+
 ## 1.2.1 — 2026-11-24
 
 ### Fixed

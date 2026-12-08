@@ -7,7 +7,7 @@ local page = { pageWidth = 700, pageHeight = 2400, pageTypeFormat = "lined", pag
 local strokes, texts = {}, {}
 app = { getDocumentStructure = function() return { currentPage = 1, pages = { page } } end,
   setPageSize = function(w, h) page.pageWidth, page.pageHeight = w, h end,
-  getStrokes = function() return strokes end, getTexts = function() return texts end,
+  getStrokes = function(k) if k == "selection" then return {} end; return strokes end, getTexts = function(k) if k == "selection" then return {} end; return texts end,
   registerUi = function() end, openDialog = function() end }
 package.preload["LuaGObject"] = function() error("x") end
 dofile(MAIN); initUi()
